@@ -314,6 +314,19 @@ class DeviceDiscoveryManager(
         scope.cancel()
     }
 
+    /**
+     * Fire-and-forget [cleanup], for callers that cannot suspend. `ViewModel.onCleared` is the case
+     * this exists for: it is not a suspending function, and `viewModelScope` has already been
+     * cancelled by the time it runs, so the teardown has nowhere to live there.
+     *
+     * Runs on a scope of its own rather than [scope] because [cleanup] cancels [scope] as its last
+     * act, which would kill the teardown halfway through and leave the UWB sessions, the advertiser
+     * and the GATT server running until the process dies.
+     */
+    fun shutdown() {
+        CoroutineScope(SupervisorJob() + Dispatchers.Default).launch { cleanup() }
+    }
+
     private suspend fun removeStaleDevices() {
         val (stale, silent) = mutex.withLock {
             val now = getCurrentTimeMillis()
