@@ -28,12 +28,14 @@ fail with an unhelpful error, so point `JAVA_HOME` at one explicitly:
 ```bash
 export JAVA_HOME=/path/to/jdk-17-or-21
 
-# Compile (what CI runs)
+# Compile
 ./gradlew :uwbmodule:compileDebugKotlinAndroid :composeApp:compileDebugKotlinAndroid
 ./gradlew :uwbmodule:compileKotlinIosSimulatorArm64 :composeApp:compileKotlinIosSimulatorArm64
 
 # Unit tests (commonTest runs on both targets)
 ./gradlew :uwbmodule:testDebugUnitTest :uwbmodule:iosSimulatorArm64Test
+
+# Together, these four commands are exactly what CI runs, split across its two jobs.
 ```
 
 - **Always compile the iOS target after touching `iosMain`.** Kotlin/Native ObjC interop relaxes null and
@@ -43,7 +45,12 @@ export JAVA_HOME=/path/to/jdk-17-or-21
   ground truth for ranging behavior.
 - CI (`.github/workflows/build.yml`): Android job on ubuntu; iOS job on a self-hosted macOS runner
   (labels `self-hosted, macOS, ARM64, uwb`) that **skips PRs from forks**. Contributor PRs therefore get
-  no iOS CI: compile iOS locally before merging them.
+  no iOS CI: compile and test iOS locally before merging them. Each job compiles both modules and then
+  runs the unit tests for its target, so `commonTest` is exercised on the JVM and again as native code
+  on the simulator. A failing job uploads the test report as an artifact.
+- CI only runs while the self-hosted Mac is online. A job waiting for it sits queued (the job
+  `timeout-minutes` does not apply to queue time, only to execution), and GitHub cancels it after 24
+  hours, so a run that never reports usually means that runner is down rather than anything in the code.
 - Tests live in `uwbmodule/src/commonTest`. `DeviceDiscoveryManager` cannot be constructed there
   (its deps are `expect` classes), so tests cover the wire format, profiles, `NearbyDevice`, and the
   `internal` pure helpers (`connectionScore`, `identityKeyFor`, `sessionIdFor`, `ownsSessionOver`).
