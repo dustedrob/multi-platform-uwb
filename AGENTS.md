@@ -138,6 +138,12 @@ composeApp (sample)          uwbmodule (library, package com.dustedrob.uwb)
   `ADVERTISE_FAILED_DATA_TOO_LARGE`.
 - `RangingResultPeerDisconnected` is GMS's catch-all for *any* session end (bad params, failed start),
   and the flow never completes: cancel the collector to close the HW session.
+- **Close a GATT client the moment its link ends.** Android caps concurrent clients app-wide and an
+  unclosed one holds its slot until the process dies, so a restart (release + re-exchange) spends a
+  slot per cycle. `STATE_DISCONNECTED` therefore closes the `BluetoothGatt` and drops the peer's
+  `accessoryConnections` and `retainedLinks` entries: an entry left behind reads as an open link, so
+  `connectAndExchange` would re-send INIT into a dead client and `sendToPeer` would write into one.
+  Retaining a link is only for the stop-for-suspension case (`NI_ACCESSORY_DID_STOP`).
 - `minSdk = 30`. `BLUETOOTH_SCAN` is declared `neverForLocation`.
 
 **iOS**

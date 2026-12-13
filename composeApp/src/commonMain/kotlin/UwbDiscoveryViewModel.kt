@@ -189,6 +189,9 @@ class UwbDiscoveryViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        //deviceDiscoveryManager.cleanup()
+        // Releases the UWB sessions, the GATT server, the advertiser and the scan. cleanup() is
+        // suspending and viewModelScope is already cancelled here, which is why this goes through
+        // shutdown() rather than a launch.
+        deviceDiscoveryManager.shutdown()
     }
 }

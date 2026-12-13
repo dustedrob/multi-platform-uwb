@@ -544,7 +544,16 @@ actual class BleManager(
                     } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                         Log.d(TAG, "GATT client: disconnected from $peerId")
                         pendingGatts.remove(peerId)
-                        //gatt.close()
+                        // The link is gone, so the accessory entry has to go with it: connectAndExchange
+                        // treats an entry here as an open link and would re-send INIT into a dead client
+                        // forever, and sendToPeer would write into one. Retaining a link belongs to the
+                        // stop-for-suspension case (see NI_ACCESSORY_DID_STOP); a real disconnect is not that.
+                        if (accessoryConnections[peerId]?.gatt === gatt) accessoryConnections.remove(peerId)
+                        retainedLinks.remove(peerId)
+                        // Android caps concurrent GATT clients app-wide and an unclosed one holds its slot
+                        // until the process dies. A restart is release + re-exchange, so leaving this out
+                        // spent a slot on every recovery cycle.
+                        gatt.close()
                     }
                 }
 
