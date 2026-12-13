@@ -62,10 +62,17 @@ actual class BleManager(
         bluetoothManager.adapter
     }
 
+    // Volatile for the same reason the collections below are concurrent: these are wired and later
+    // cleared by cleanup() on Dispatchers.Default, while the scan and GATT callbacks read them on
+    // other threads. Without it a callback thread may keep reading a stale reference after teardown.
+    @Volatile
     private var deviceDiscoveredCallback: ((String, String) -> Unit)? = null
+    @Volatile
     private var configExchangedCallback: ((String, UwbSessionConfig) -> Unit)? = null
 
     // GATT server state
+    /** Assigned by startGattServer and read from the server callbacks on Binder threads. */
+    @Volatile
     private var gattServer: BluetoothGattServer? = null
 
     // Every collection below is reached from at least two threads, so all of them are concurrent.
