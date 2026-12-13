@@ -131,6 +131,14 @@ composeApp (sample)          uwbmodule (library, package com.dustedrob.uwb)
 **Android**
 - The GATT stack allows one outstanding operation per connection; route writes through `BleQueueManager`
   and call `operationComplete()` from the matching callback.
+- **`BleManager`'s shared collections are all concurrent**, because scan results arrive on the looper,
+  GATT client and server callbacks on Binder threads, and the orchestrator calls
+  `connectAndExchangeConfig` / `sendToPeer` / `forgetDevice` on `Dispatchers.Default`. iOS serializes
+  the same kind of state behind one lock; Android puts it in the collections instead, so no lock is
+  held across a platform call. Compound checks are still not atomic: the one that exists, the
+  `discoveredDevices` check-then-put, runs entirely on the scan callback thread. Note that
+  `ConcurrentHashMap` rejects null values, so `connectGatt` (which can return null) is checked before
+  its handle goes into `pendingGatts`.
 - Override **both** `onCharacteristicChanged` signatures (API 33+ dispatches the 3-arg form).
 - Scope creation is several GMS round trips and must not run on the main thread;
   `createConnectionConfig` (blocking) exists only for the GATT server read path on a binder thread.

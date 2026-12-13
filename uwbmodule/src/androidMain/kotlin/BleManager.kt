@@ -33,7 +33,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Collections
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val PREFERRED_MTU: Int = 256;
 actual class BleManager(
@@ -60,17 +62,35 @@ actual class BleManager(
         bluetoothManager.adapter
     }
 
+    // Volatile for the same reason the collections below are concurrent: these are wired and later
+    // cleared by cleanup() on Dispatchers.Default, while the scan and GATT callbacks read them on
+    // other threads. Without it a callback thread may keep reading a stale reference after teardown.
+    @Volatile
     private var deviceDiscoveredCallback: ((String, String) -> Unit)? = null
+    @Volatile
     private var configExchangedCallback: ((String, UwbSessionConfig) -> Unit)? = null
 
     // GATT server state
+    /** Assigned by startGattServer and read from the server callbacks on Binder threads. */
+    @Volatile
     private var gattServer: BluetoothGattServer? = null
 
+    // Every collection below is reached from at least two threads, so all of them are concurrent.
+    // Scan results arrive on the looper, GATT client and server callbacks on Binder threads, and the
+    // orchestrator calls connectAndExchangeConfig / sendToPeer / forgetDevice on Dispatchers.Default.
+    // The iOS manager serializes its equivalent state behind one lock; here the collections do it,
+    // which avoids holding a lock across a platform call. Plain mutableMapOf under concurrent
+    // structural modification is not merely stale: it can throw or lose an entry outright, and a lost
+    // accessoryConnections entry silently breaks ranging for that peer.
+    //
+    // Compound checks are still not atomic. The only one that matters is the discoveredDevices
+    // check-then-put in onScanResult, and that pair runs entirely on the scan callback thread.
+
     // Track discovered peripherals for GATT client connections
-    private val discoveredDevices = mutableMapOf<String, AccessoryDevice>()
+    private val discoveredDevices = ConcurrentHashMap<String, AccessoryDevice>()
 
     /** Devices [BleDiscoveryConfig.nameContains] rejected, so each one is judged and logged once. */
-    private val filteredDevices = mutableSetOf<String>()
+    private val filteredDevices: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     /** A live accessory connection kept open during ranging, for [sendToPeer] and the stop handshake. */
     private class AccessoryConnection(
@@ -78,10 +98,13 @@ actual class BleManager(
         val writeChar: BluetoothGattCharacteristic,
         val queue: BleQueueManager,
     )
-    private val accessoryConnections = mutableMapOf<String, AccessoryConnection>()
+    private val accessoryConnections = ConcurrentHashMap<String, AccessoryConnection>()
 
-    /** Accessories whose next did-stop must leave the BLE link open (see [retainAccessoryLink]). */
-    private val retainedLinks = mutableSetOf<String>()
+    /**
+     * Accessories whose next did-stop must leave the BLE link open (see [retainAccessoryLink]).
+     * Read as a test-and-clear (`retainedLinks.remove(peerId)`), which is atomic here.
+     */
+    private val retainedLinks: MutableSet<String> = Collections.newSetFromMap(ConcurrentHashMap())
 
     /**
      * GATT clients opened for a config exchange but not yet promoted to [accessoryConnections].
@@ -89,7 +112,7 @@ actual class BleManager(
      * the stale purge, say) leaks the client until the process dies, and Android allows only a
      * handful at a time (#66).
      */
-    private val pendingGatts = mutableMapOf<String, BluetoothGatt>()
+    private val pendingGatts = ConcurrentHashMap<String, BluetoothGatt>()
 
     /**
      * Scan results arrive on the main looper, and preparing a peer's UWB config is several GMS round
@@ -531,7 +554,8 @@ actual class BleManager(
         var queue: BleQueueManager? = null
 
         try {
-            pendingGatts[peerId] = device.connectGatt(context, false, object : BluetoothGattCallback()  {
+            // Named client, not gatt, so it does not shadow the callbacks' own gatt parameter.
+            val client: BluetoothGatt? = device.connectGatt(context, false, object : BluetoothGattCallback()  {
                 @RequiresPermission(BLUETOOTH_CONNECT)
                 override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
                     if (status == 133) {
@@ -734,6 +758,13 @@ actual class BleManager(
                     }
                 }
             })
+            // connectGatt returns null when the device cannot be reached at all. Keeping the handle is
+            // what lets forgetDevice close an abandoned exchange, and a null would throw on insertion.
+            if (client == null) {
+                Log.e(TAG, "GATT client: connectGatt gave no client for $peerId")
+            } else {
+                pendingGatts[peerId] = client
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error connecting GATT to $peerId: ${e.message}")
         }
