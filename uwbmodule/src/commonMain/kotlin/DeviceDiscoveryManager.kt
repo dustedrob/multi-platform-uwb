@@ -80,6 +80,17 @@ internal fun isStale(
 }
 
 /**
+ * Whether a peer reported by the BLE scan goes straight into a config exchange.
+ *
+ * Normally that is just [autoConnect]. A peer being [recovering] goes through either way: the app
+ * already chose it, and a phone's restart forgets it at the BLE layer and waits for exactly this
+ * re-discovery to exchange again. Without the exception, discover-only mode turned every phone
+ * restart (automatic, or the app's [DeviceDiscoveryManager.restartPeer]) into a silent disconnect.
+ */
+internal fun exchangesOnDiscovery(autoConnect: Boolean, recovering: Boolean): Boolean =
+    autoConnect || recovering
+
+/**
  * Orchestrates the full device discovery → BLE config exchange → UWB ranging pipeline.
  *
  * Flow:
@@ -537,8 +548,9 @@ class DeviceDiscoveryManager(
         }
 
         // In discover-only mode the device is listed and left alone until the app calls
-        // [connectPeer], so a pick list can be built without ranging with all of it.
-        if (autoConnect) {
+        // [connectPeer], so a pick list can be built without ranging with all of it. A peer being
+        // restarted is the exception (see exchangesOnDiscovery).
+        if (exchangesOnDiscovery(autoConnect, recovering = id in recoveringPeers)) {
             beginExchangeLocked(id)
         }
     }

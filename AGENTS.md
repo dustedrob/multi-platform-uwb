@@ -107,8 +107,9 @@ composeApp (sample)          uwbmodule (library, package com.dustedrob.uwb)
 - **A restart is release + re-exchange, never an in-place resume.** On `Ended` (or when the silence
   watchdog sees a `Ranging` peer with no results for `silentTimeoutMs`) the orchestrator drops the
   platform session and pushes the peer back through discovery → exchange → ranging: phones are
-  forgotten at the BLE layer so the next advertisement starts a fresh exchange; accessories keep their
-  link and get INIT again. Bounded by `maxAttempts` with doubling backoff; the app can force one with
+  forgotten at the BLE layer so the next advertisement starts a fresh exchange (in discover-only mode
+  too: a peer in `recoveringPeers` passes `exchangesOnDiscovery`); accessories keep their link and get
+  INIT again. Bounded by `maxAttempts` with doubling backoff; the app can force one with
   `restartPeer` / `restartFailedPeers` (e.g. on foreground). Keep new recovery logic in
   `RecoveryTracker` so it stays testable.
 - **Discovery narrowing happens in the BLE scan callbacks, selection in the orchestrator.**

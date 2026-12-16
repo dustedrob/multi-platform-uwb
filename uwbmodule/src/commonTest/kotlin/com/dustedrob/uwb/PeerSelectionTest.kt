@@ -120,3 +120,24 @@ class StaleRetentionTest {
         assertTrue(isStale(DeviceState.ExchangingConfig, ageMs = 10_000_000))
     }
 }
+
+class RediscoveryExchangeTest {
+
+    @Test
+    fun autoConnectExchangesWithEveryDiscoveredPeer() {
+        assertTrue(exchangesOnDiscovery(autoConnect = true, recovering = false))
+        assertTrue(exchangesOnDiscovery(autoConnect = true, recovering = true))
+    }
+
+    @Test
+    fun discoverOnlyLeavesAnUnchosenPeerAlone() {
+        assertFalse(exchangesOnDiscovery(autoConnect = false, recovering = false))
+    }
+
+    @Test
+    fun discoverOnlyStillExchangesWithAPeerBeingRestarted() {
+        // A phone's restart forgets it at the BLE layer and waits for the re-discovery to exchange
+        // again; skipping that here left it Discovered for good, a restart turned into a disconnect.
+        assertTrue(exchangesOnDiscovery(autoConnect = false, recovering = true))
+    }
+}
