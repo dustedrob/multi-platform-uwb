@@ -2,6 +2,7 @@ package com.dustedrob.uwb
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
@@ -55,6 +56,50 @@ class RecoveryTrackerTest {
     fun autoRecoverOffGivesUpImmediately() {
         val tracker = RecoveryTracker(RecoveryPolicy(autoRecover = false))
         assertEquals(RecoveryDecision.GiveUp, tracker.onEnded("p"))
+    }
+
+    @Test
+    fun giveUpStopsRecovering() {
+        val tracker = RecoveryTracker(RecoveryPolicy(maxAttempts = 1, backoffMs = 10))
+        tracker.onEnded("p")
+        assertTrue(tracker.isRecovering("p"))
+        assertEquals(RecoveryDecision.GiveUp, tracker.onEnded("p"))
+        assertFalse(tracker.isRecovering("p"))
+    }
+
+    @Test
+    fun recoveringLastsUntilTheFirstResult() {
+        val tracker = RecoveryTracker(RecoveryPolicy(maxAttempts = 3, backoffMs = 10))
+        assertFalse(tracker.isRecovering("p"))
+        tracker.onEnded("p")
+        tracker.onEnded("p")
+        assertTrue(tracker.isRecovering("p"))
+        tracker.onRecovered("p")
+        assertFalse(tracker.isRecovering("p"))
+        assertEquals(1, retry(tracker.onEnded("p")).attempt)
+    }
+
+    @Test
+    fun restartRequestRecoversWithFreshAttempts() {
+        val tracker = RecoveryTracker(RecoveryPolicy(maxAttempts = 1, backoffMs = 10))
+        tracker.onEnded("p")
+        tracker.onEnded("p")
+        tracker.onRestartRequested("p")
+        assertTrue(tracker.isRecovering("p"))
+        assertEquals(1, retry(tracker.onEnded("p")).attempt)
+    }
+
+    @Test
+    fun resetAndClearStopRecovering() {
+        val tracker = RecoveryTracker(RecoveryPolicy(maxAttempts = 3, backoffMs = 10))
+        tracker.onEnded("p")
+        tracker.reset("p")
+        assertFalse(tracker.isRecovering("p"))
+        tracker.onEnded("p")
+        tracker.onEnded("q")
+        tracker.clear()
+        assertFalse(tracker.isRecovering("p"))
+        assertFalse(tracker.isRecovering("q"))
     }
 
     @Test
