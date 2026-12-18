@@ -162,9 +162,6 @@ class DeviceDiscoveryManager(
     /** Pending delayed restarts, so stopScanning can cancel them. Guarded by [mutex]. */
     private val restartJobs = mutableMapOf<String, Job>()
 
-    /** Peers whose restart hasn't produced a ranging result yet; the first one resets their attempts. */
-    private val recoveringPeers = mutableSetOf<String>()
-
     companion object {
         /** Devices not seen within this window are considered stale and removed. */
         private const val STALE_THRESHOLD_MS = 10_000L
@@ -287,7 +284,6 @@ class DeviceDiscoveryManager(
         mutex.withLock {
             restartJobs.values.forEach { it.cancel() }
             restartJobs.clear()
-            recoveringPeers.clear()
             recoveryTracker.clear()
         }
 
@@ -357,7 +353,6 @@ class DeviceDiscoveryManager(
                 exchangedPeers.remove(device.id)
                 accessoryPeers.remove(device.id)
                 identityKeyToPeer.entries.removeAll { it.value.peerId == device.id }
-                recoveringPeers.remove(device.id)
                 recoveryTracker.reset(device.id)
                 emitEvent(EventType.Error, device.id, "Device stale, removed: ${device.name}")
             }
@@ -429,7 +424,6 @@ class DeviceDiscoveryManager(
             emitEvent(EventType.SessionEnded, peerId, reason)
             when (val decision = recoveryTracker.onEnded(peerId)) {
                 is RecoveryDecision.Retry -> {
-                    recoveringPeers.add(peerId)
                     updateDeviceStateLocked(peerId, DeviceState.Recovering)
                     emitEvent(
                         EventType.RecoveryStarted, peerId,
@@ -504,8 +498,7 @@ class DeviceDiscoveryManager(
     suspend fun restartPeer(peerId: String) {
         mutex.withLock {
             if (_nearbyDevices.value.none { it.id == peerId }) return
-            recoveryTracker.reset(peerId)
-            recoveringPeers.add(peerId)
+            recoveryTracker.onRestartRequested(peerId)
             restartJobs.remove(peerId)?.cancel()
             updateDeviceStateLocked(peerId, DeviceState.Recovering)
             emitEvent(EventType.RecoveryStarted, peerId, "Restart requested")
@@ -550,7 +543,7 @@ class DeviceDiscoveryManager(
         // In discover-only mode the device is listed and left alone until the app calls
         // [connectPeer], so a pick list can be built without ranging with all of it. A peer being
         // restarted is the exception (see exchangesOnDiscovery).
-        if (exchangesOnDiscovery(autoConnect, recovering = id in recoveringPeers)) {
+        if (exchangesOnDiscovery(autoConnect, recovering = recoveryTracker.isRecovering(id))) {
             beginExchangeLocked(id)
         }
     }
@@ -596,7 +589,6 @@ class DeviceDiscoveryManager(
         val isAccessory = mutex.withLock {
             if (_nearbyDevices.value.none { it.id == peerId }) return
             restartJobs.remove(peerId)?.cancel()
-            recoveringPeers.remove(peerId)
             recoveryTracker.reset(peerId)
             exchangedPeers.remove(peerId)
             pendingExchanges.remove(peerId)
@@ -711,7 +703,7 @@ class DeviceDiscoveryManager(
         val deviceIndex = existingDevices.indexOfFirst { it.id == peerId }
 
         if (deviceIndex != -1) {
-            if (recoveringPeers.remove(peerId)) recoveryTracker.onRecovered(peerId)
+            recoveryTracker.onRecovered(peerId)
             existingDevices[deviceIndex] = existingDevices[deviceIndex].copy(
                 distance = distance,
                 azimuth = azimuth,

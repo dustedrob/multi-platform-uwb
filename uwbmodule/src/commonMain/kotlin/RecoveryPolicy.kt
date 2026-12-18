@@ -39,23 +39,46 @@ sealed class RecoveryDecision {
 internal class RecoveryTracker(private val policy: RecoveryPolicy) {
     private val attempts = mutableMapOf<String, Int>()
 
+    /** Peers whose restart hasn't produced a ranging result yet; the first one resets their attempts. */
+    private val recovering = mutableSetOf<String>()
+
     /** A session ended (or went silent); decide whether and when to restart it. */
     fun onEnded(peerId: String): RecoveryDecision {
         val used = attempts[peerId] ?: 0
-        if (!policy.autoRecover || used >= policy.maxAttempts) return RecoveryDecision.GiveUp
+        if (!policy.autoRecover || used >= policy.maxAttempts) {
+            // A peer given up on is not recovering any more, so its re-discovery must not start an
+            // exchange in discover-only mode (see exchangesOnDiscovery).
+            recovering.remove(peerId)
+            return RecoveryDecision.GiveUp
+        }
         attempts[peerId] = used + 1
+        recovering.add(peerId)
         return RecoveryDecision.Retry(delayMs = policy.backoffMs shl used, attempt = used + 1)
     }
 
-    /** Results are flowing again; the next failure starts over from the first backoff. */
-    fun onRecovered(peerId: String) {
+    /** The app forced a restart: start over from the first backoff. */
+    fun onRestartRequested(peerId: String) {
         attempts.remove(peerId)
+        recovering.add(peerId)
     }
 
-    /** Forget a peer entirely (purged, or the app forced a restart). */
-    fun reset(peerId: String) = onRecovered(peerId)
+    fun isRecovering(peerId: String): Boolean = peerId in recovering
 
-    fun clear() = attempts.clear()
+    /** Results are flowing again; the next failure starts over from the first backoff. */
+    fun onRecovered(peerId: String) {
+        if (recovering.remove(peerId)) attempts.remove(peerId)
+    }
+
+    /** Forget a peer entirely (purged, or disconnected by the app). */
+    fun reset(peerId: String) {
+        attempts.remove(peerId)
+        recovering.remove(peerId)
+    }
+
+    fun clear() {
+        attempts.clear()
+        recovering.clear()
+    }
 
     companion object {
         /**
