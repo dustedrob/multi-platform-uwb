@@ -124,7 +124,9 @@ composeApp (sample)          uwbmodule (library, package com.dustedrob.uwb)
   empty itself. (PR #60) An `ExchangingConfig` peer gets a longer window (30 s) for the same reason:
   `lastSeen` cannot refresh while we are connected to it rather than scanning it, and purging
   mid-exchange drops the connection and sends the peer back through discovery, which reconnects and
-  is purged again in the same loop (#66). It is a timeout, not an exemption.
+  is purged again in the same loop (#66). It is a timeout, not an exemption. `disconnectPeer` keeps
+  the BLE cache entry, so the device is not reported again and no config is prepared for it; it
+  re-prepares the one `stopRanging` dropped, or a later `connectPeer` would find none.
 - **`enableAndroidAccessoryProtocol` is off by default and Android-only.** iOS accessory ranging is
   Apple's standard protocol and always on when an accessory profile is present.
 - **Wire format is little-endian** with optional trailers (`UwbSessionConfig.toByteArray`), so accessory

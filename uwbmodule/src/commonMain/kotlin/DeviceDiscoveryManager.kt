@@ -586,11 +586,12 @@ class DeviceDiscoveryManager(
      * re-discovery.
      */
     suspend fun disconnectPeer(peerId: String) {
+        var wasExchanged = false
         val isAccessory = mutex.withLock {
             if (_nearbyDevices.value.none { it.id == peerId }) return
             restartJobs.remove(peerId)?.cancel()
             recoveryTracker.reset(peerId)
-            exchangedPeers.remove(peerId)
+            wasExchanged = exchangedPeers.remove(peerId)
             pendingExchanges.remove(peerId)
             identityKeyToPeer.entries.removeAll { it.value.peerId == peerId }
             updateDeviceStateLocked(peerId, DeviceState.Discovered, touch = true)
@@ -601,6 +602,13 @@ class DeviceDiscoveryManager(
         }
         multiplatformUwbManager.stopRanging(peerId)
         emitEvent(EventType.SessionEnded, peerId, "Disconnected by app")
+        // stopRanging drops the peer's local config, and the BLE layer only prepares one when it
+        // reports a device, which it won't do again while the cache entry is kept. Prepare a fresh
+        // one so connectPeer has something to exchange. Only after a finished exchange: that is
+        // where we know whether the peer is an accessory.
+        if (wasExchanged && multiplatformUwbManager.prepareConnectionConfig(peerId, isAccessory) == null) {
+            onRangingError(peerId, "Could not prepare a UWB config for reconnecting")
+        }
     }
 
     /**
